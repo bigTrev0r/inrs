@@ -42,7 +42,6 @@ class SinActivation(Module):
                  d_model: int,
                  w: float = 1.0):
         super().__init__()
-        #self.w = nn.Parameter(torch.full((d_model,), w))
         self.w = w
     
     def forward(self, x: Tensor):

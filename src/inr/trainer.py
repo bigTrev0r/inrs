@@ -14,8 +14,6 @@ import torch
 from torch.utils.data import Dataset, DataLoader, DistributedSampler
 from torch.nn.parallel import DistributedDataParallel
 
-import kornia.augmentation as K
-
 import numpy as np
 from hydra.utils import instantiate
 from omegaconf import ListConfig, DictConfig
@@ -48,10 +46,7 @@ class TrainingConf:
     Training config class;
     Manages all non-statefull information about current trainer run
     """
-    train_ann_path: str | Path
     train_img_path: str | Path
-    val_ann_path: str | Path
-    val_img_path: str | Path
     output_dir: str | Path
     resolution: int = 512
     rng_seed: int = 37
@@ -71,11 +66,10 @@ class TrainingConf:
 class Trainer:
     training_conf: TrainingConf
     model: torch.nn.Module
-    criterion: FocalTverskyLoss
+    criterion: torch.nn.MSELoss
     dataset: Dataset
     sampler: DistributedSampler
     loader: DataLoader
-    transforms: K.AugmentationSequential
     optim: torch.optim.Optimizer
     device_type: str
     rank: int
@@ -107,17 +101,6 @@ class Trainer:
         if isinstance(getattr(self, field.name), (DictConfig, ListConfig)):
             setattr(self, field.name, instantiate(getattr(self, field.name)))
 
-    def patch_aug_onto_device(self, transforms):
-        """
-        Kornia's obj.to(device) misses tensors in some versions, 
-        so we need to explicitly set them to all be on the correct CUDA device
-        """
-        transforms = transforms.to(self.device)
-        for m in transforms.modules():
-            if hasattr(m, "device"):
-                m.device = self.device
-        return transforms
-
     def __post_init__(self):
         self.mode = self.maybe_instantiate_conf(self.mode)
         
@@ -137,12 +120,10 @@ class Trainer:
 
         self.optim = instantiate(self.optim, params=self.model.parameters())
         self.scheduler = instantiate(self.scheduler, optimizer=self.optim)
-        self.transforms = instantiate(self.transforms, _convert_="all")
 
         for field in fields(self):
             self.maybe_instantiate_conf_(field)
 
-        #self.transforms = self.patch_aug_onto_device(self.transforms)
 
     def init_logger(self, output_dir):
         output_dir = Path(output_dir)
@@ -207,7 +188,6 @@ class Trainer:
         self.model.train()
         for batch in self.loader:
             x, y = map(lambda t: t.to(self.device), batch)
-            #x, y = self.transforms(x, y)
             loss = self.training_update(x, y)
             total_loss += loss
             total_count += 1
@@ -249,9 +229,6 @@ class Trainer:
         self.maybe_log_message(f"SNR for test: {peak_signal_noise_ratio(img.cpu().numpy(), x_hat.cpu().numpy())}")
         x_hat = x_hat.reshape(self.dataset.H, self.dataset.W, -1)
         os.makedirs(training_conf.output_dir / "imgs", exist_ok=True)
-        import matplotlib.pyplot as plt
-        plt.imshow(x_hat.cpu())
-        plt.show()
         Image.fromarray((x_hat * 255).cpu().numpy().astype(np.uint8)).save(training_conf.output_dir / "imgs" / "test.png")
  
     def run(self):

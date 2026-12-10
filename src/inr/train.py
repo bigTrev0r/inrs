@@ -23,7 +23,7 @@ def distributed_setup(rank, world_size):
     os.environ["MASTER_PORT"] = '12355'
     acc = torch.accelerator.current_accelerator()
     backend = torch.distributed.get_default_backend_for_device(acc)
-    torch.distributed.init_process_group(backend=backend, rank=rank, world_size=world_size)
+    torch.distributed.init_process_group(backend=backend, rank=rank, world_size=world_size, device_id=torch.cuda.current_device())
 
 def main(rank: int, cfg: DictConfig) -> None:
     tconf = instantiate(cfg.training_conf)
