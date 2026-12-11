@@ -1,0 +1,76 @@
+# @package _global_
+defaults:
+  - _self_
+
+training_conf:
+  _target_: inr.trainer.TrainingConf
+  train_img_path: ""
+  output_dir: ""
+  rng_seed: 37
+  epochs: 20
+  resolution: [512, 512]
+
+scratch:
+  train_batch_size: 2048 
+  num_workers: 4
+        
+trainer:
+  _target_: inr.trainer.Trainer
+  model:
+    _target_: inr.utils.build_helper
+    model:
+      _target_: inr.blocks.INR
+      in_feats: 2
+      hidden_feats: 128
+      out_feats: 3
+      depth: 8
+      position_encoding:
+        _target_: inr.blocks.PositionEncoding
+        L: 10
+      layer_constructor:
+        _target_: inr.blocks.MLPLayer
+        _partial_: true
+        norm_layer_constructor:
+          _target_: torch.nn.LayerNorm
+          _partial_: true
+    weights_path: null
+
+  criterion:
+    _target_: torch.nn.MSELoss
+
+  dataset:
+    _target_: inr.data.SingleImageDataset
+    img_path: ${training_conf.train_img_path}
+
+  sampler:
+    _target_: torch.utils.data.DistributedSampler
+    dataset: ${trainer.dataset}
+    shuffle: true
+
+  loader:
+    _target_: torch.utils.data.DataLoader
+    dataset: ${trainer.dataset}
+    batch_size: ${scratch.train_batch_size}
+    sampler: ${trainer.sampler}
+    num_workers: ${scratch.num_workers}
+
+
+  optim:
+    _target_: torch.optim.AdamW
+    lr: 1e-4
+    weight_decay: 1e-2
+
+  device_type: "cuda"
+
+  scheduler:
+    _target_: torch.optim.lr_scheduler.CosineAnnealingLR
+    T_max: ${training_conf.epochs}
+    eta_min: 1e-5
+
+  scaler:
+    _target_: torch.amp.GradScaler
+    device: ${trainer.device_type}
+
+  mode:
+    _target_: inr.trainer.TrainingMode.get_mode
+    value: TRAIN

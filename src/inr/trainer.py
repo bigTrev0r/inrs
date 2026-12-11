@@ -35,6 +35,7 @@ class TrainingMode(Enum):
     """
     TEST = 0
     TRAIN = 1
+    ALL = 2
     
     @staticmethod
     def get_mode(value):
@@ -218,18 +219,25 @@ class Trainer:
             self.scheduler.step()
         
         self.maybe_save_model(training_conf.output_dir / "weights" / "final.pt")
-        self.maybe_log_message("----------- SEE YOU, SPACE COWBOY -----------\n")
+        self.maybe_log_message("----------- TRAINING COMPLETE -----------\n")
     
     def test_img(self, training_conf: TrainingConf):
         mesh, img = self.dataset.get_full()
         with torch.autocast(device_type="cuda", dtype=torch.bfloat16):
             with torch.no_grad():
-                x_hat = self.model(mesh)
-        x_hat = x_hat.float() 
+                if mesh.shape[0] > 1536**2:
+                    outs = []
+                    mesh = mesh.reshape(self.dataset.H, self.dataset.W, 2)
+                    for i in range(self.dataset.H):
+                        outs.append(self.model(mesh[i]))
+                    x_hat = torch.concat(outs, 0)
+                else:
+                    x_hat = self.model(mesh)
+        x_hat = torch.clamp(x_hat.float(),0,1) 
         self.maybe_log_message(f"SNR for test: {peak_signal_noise_ratio(img.cpu().numpy(), x_hat.cpu().numpy())}")
         x_hat = x_hat.reshape(self.dataset.H, self.dataset.W, -1)
         os.makedirs(training_conf.output_dir / "imgs", exist_ok=True)
-        Image.fromarray((x_hat * 255).cpu().numpy().astype(np.uint8)).save(training_conf.output_dir / "imgs" / "test.png")
+        Image.fromarray((x_hat * 255).cpu().numpy().astype(np.uint8)).save(training_conf.output_dir / "imgs" / "test.jpg")
  
     def run(self):
         if self.mode == TrainingMode.TEST:

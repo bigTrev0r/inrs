@@ -11,12 +11,16 @@ import hydra
 from hydra.utils import instantiate
 from omegaconf import OmegaConf, DictConfig
 
+from inr.trainer import TrainingMode
+
 @dataclass
 class ProcCfgArgs:
     config_root: str | Path
     config_name: str | Path
     n_gpus: int
-    test: bool
+    test: bool = False
+    img_path: str = None
+    output_dir: str = None
 
 def distributed_setup(rank, world_size):
     os.environ["MASTER_ADDR"] = "localhost"
@@ -25,8 +29,19 @@ def distributed_setup(rank, world_size):
     backend = torch.distributed.get_default_backend_for_device(acc)
     torch.distributed.init_process_group(backend=backend, rank=rank, world_size=world_size, device_id=torch.cuda.current_device())
 
-def main(rank: int, cfg: DictConfig) -> None:
-    tconf = instantiate(cfg.training_conf)
+def main(rank: int, cfg: DictConfig, args: ProcCfgArgs) -> None:
+    overrides = {}
+    if (path:=os.path.abspath(args.img_path)) is not None:
+        assert os.path.isfile(path)
+        overrides["train_img_path"] = path
+        cfg.trainer.dataset.img_path = path
+    if (path:=os.path.abspath(args.output_dir)) is not None:
+        assert os.path.isdir(path)
+        overrides["output_dir"] = path
+    tconf = instantiate(cfg.training_conf, **overrides)
+    if args.test:
+        cfg.trainer.mode = TrainingMode.get_mode("TEST")
+        cfg.trainer.model.weights_path = os.path.join(tconf.output_dir, "weights", "final.pt")
     trainer = instantiate(cfg.trainer, _recursive_=False, training_conf=tconf, rank=rank)
     trainer.run()
 
@@ -41,7 +56,7 @@ def proc_runner(rank: int, cfg_args: ProcCfgArgs):
         with hydra.initialize_config_dir(config_dir=conf_root, version_base=None):    
             cfg = hydra.compose(cfg_args.config_name)
             try:
-                main(rank, cfg)
+                main(rank, cfg, cfg_args)
             finally:
                 torch.distributed.destroy_process_group()
     else:
@@ -51,7 +66,7 @@ def proc_runner(rank: int, cfg_args: ProcCfgArgs):
                     if not n.endswith('yaml'):
                         continue
                     cfg = hydra.compose(n)
-                    main(rank, cfg)
+                    main(rank, cfg, cfg_args)
                     gc.collect()
             finally:
                 torch.distributed.destroy_process_group()
@@ -64,7 +79,9 @@ if __name__ == "__main__":
                         help="Name of config file within provided root path. If not provided, run all configs within conf root",
                         default=None)
     parser.add_argument("--n_gpus", type=int, help="Number of gpus; model with train with ddp if this is >1", default=1)
-    parser.add_argument("--test", action="store_true")
+    parser.add_argument("--test", action="store_true", help="Mode override. Set for image generation with trained conf")
+    parser.add_argument("--img_path", type=str, help="Image path override, can be relative", default=None)
+    parser.add_argument("--output_dir", type=str, help="Output directory override, can be relative", default=None)
 
     cmd_args = parser.parse_args()
 
