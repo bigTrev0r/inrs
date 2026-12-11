@@ -20,7 +20,9 @@ dependencies = [
     "pandas",
     "opencv-python",
     "matplotlib",
-    "scikit-learn"
+    "tqdm",
+    "scikit-learn",
+    "scikit-image"
 ]
 
 [tool.setuptools.packages.find]
